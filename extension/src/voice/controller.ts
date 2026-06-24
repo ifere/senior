@@ -93,8 +93,11 @@ export class VoiceController {
                 return;
             }
             const client = new DaemonClient(this.manager.getSocketPath());
+            // Greet from the most recent analysis. (Previously this sent a `context`
+            // field the daemon's GreetPayload does not have, so it was silently dropped
+            // and the greeting always took the generic "no changes" branch.)
             const response = await client.send<unknown, VoiceAnswer>('greet', {
-                context: diff.slice(0, 2000),
+                last_analysis: this.lastAnalysis,
             });
             const text = response.type === 'voice_answer'
                 ? response.payload.text

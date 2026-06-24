@@ -68,6 +68,13 @@ export class DaemonManager implements vscode.Disposable {
             this.process.on('error', (err) => {
                 vscode.window.showErrorMessage(`senior daemon error: ${err.message}`);
             });
+            // If the daemon self-exits (crash/panic/OOM), clear the handle so the next
+            // request respawns it. Without this, `killed` stays false on a self-exit,
+            // so isRunning()/start() believe a dead daemon is still alive and every
+            // request times out until the window is reloaded.
+            this.process.on('exit', () => {
+                this.process = null;
+            });
             // Give the process a moment to bind the socket before we start polling
             setTimeout(resolve, 100);
         });
