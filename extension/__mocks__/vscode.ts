@@ -51,3 +51,17 @@ export class Disposable {
 export const Uri = {
     file: (fsPath: string) => ({ fsPath }),
 };
+
+export class Position { constructor(public line: number, public character: number) {} }
+export class Range { constructor(public a: number, public b: number, public c: number, public d: number) {} }
+export class Location { constructor(public uri: unknown, public range: unknown) {} }
+export class DiagnosticRelatedInformation { constructor(public location: unknown, public message: string) {} }
+export class Diagnostic {
+    source?: string; code?: string; relatedInformation?: unknown[];
+    constructor(public range: unknown, public message: string, public severity: number) {}
+}
+export const DiagnosticSeverity = { Error: 0, Warning: 1, Information: 2, Hint: 3 } as const;
+export class EventEmitter { event = () => ({ dispose() {} }); fire() {} dispose() {} }
+export class CodeAction { constructor(public title: string, public kind: unknown) {} }
+export const CodeActionKind = { QuickFix: 'quickfix' };
+export class CodeLens { constructor(public range: unknown, public command: unknown) {} }

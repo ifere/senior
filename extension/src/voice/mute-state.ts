@@ -6,7 +6,7 @@ export class MuteState {
     isEnabled(): boolean {
         const setting = vscode.workspace
             .getConfiguration('senior')
-            .get<boolean>('autoGreet', true);
+            .get<boolean>('voice', false);
         const muted = this.ctx.globalState.get<boolean>('senior.muted', false);
         return setting === true && muted !== true;
     }

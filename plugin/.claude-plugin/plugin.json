@@ -1,0 +1,8 @@
+{
+  "name": "senior",
+  "version": "1.0.0",
+  "description": "Checks every edit against the rest of the repo and tells Claude what it broke. Runs on your computer.",
+  "author": { "name": "ifere" },
+  "repository": "https://github.com/ifere/senior",
+  "license": "MIT"
+}

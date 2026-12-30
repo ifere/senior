@@ -1,9 +1,9 @@
-.vscode/**
-.vscode-test/**
-src/**
 .gitignore
-tsconfig.json
-**/*.map
-**/*.ts
-!out/**
+src/**
 node_modules/**
+__mocks__/**
+build.mjs
+tsconfig.json
+vitest*.ts
+*.vsix
+editor-test/**

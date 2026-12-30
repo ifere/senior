@@ -2,8 +2,8 @@
   "publisher": "senior",
   "name": "senior",
   "displayName": "Senior",
-  "description": "AI pair programmer: explains diffs, blast radius, and fix paths",
-  "version": "0.0.1",
+  "description": "See what your change just broke, in files you never opened. Runs on your computer.",
+  "version": "1.0.0",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -17,24 +17,39 @@
   "contributes": {
     "commands": [
       {
-        "command": "senior.explainLastChange",
-        "title": "Senior: Explain Last Change"
+        "command": "senior.check",
+        "title": "Check My Changes",
+        "category": "Senior"
       },
       {
         "command": "senior.showPanel",
-        "title": "Senior: Show Impact Panel"
+        "title": "Show Details",
+        "category": "Senior"
       },
       {
-        "command": "senior.voiceToggle",
-        "title": "Senior: Toggle Voice"
+        "command": "senior.review",
+        "title": "Review With AI",
+        "category": "Senior"
+      },
+      {
+        "command": "senior.fix",
+        "title": "Fix With Claude",
+        "category": "Senior"
       },
       {
         "command": "senior.speakAnalysis",
-        "title": "Senior: Speak Analysis"
+        "title": "Say The Result Aloud",
+        "category": "Senior"
+      },
+      {
+        "command": "senior.voiceToggle",
+        "title": "Talk To Senior (needs the voice daemon)",
+        "category": "Senior"
       },
       {
         "command": "senior.toggleMute",
-        "title": "Senior: Toggle Mute"
+        "title": "Mute Or Unmute",
+        "category": "Senior"
       }
     ],
     "keybindings": [
@@ -54,49 +69,102 @@
     "configuration": {
       "title": "Senior",
       "properties": {
+        "senior.popups": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a pop-up when a change breaks code in another file. Each change is announced once."
+        },
+        "senior.callerCounts": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show how many places use each function, above the function."
+        },
+        "senior.voice": {
+          "type": "boolean",
+          "default": false,
+          "description": "Say it aloud when a change breaks another file (macOS)."
+        },
+        "senior.aiReview": {
+          "type": "string",
+          "enum": [
+            "manual",
+            "onSave"
+          ],
+          "default": "manual",
+          "enumDescriptions": [
+            "Only when you run \"Review With AI\".",
+            "20 seconds after you stop saving. Uses your Claude Code allowance each time. Run one review by hand first to agree to sending code."
+          ],
+          "description": "When to run the AI review. It sends your changes and the code that uses them to Claude."
+        },
+        "senior.reviewModel": {
+          "type": "string",
+          "default": "sonnet",
+          "description": "The Claude model for AI reviews."
+        },
+        "senior.claudePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Path to the claude command, if it is not found automatically."
+        },
         "senior.daemonPath": {
           "type": "string",
           "default": "",
-          "description": "Path to senior-daemon binary. Defaults to daemon/target/release/senior-daemon relative to the workspace root."
+          "description": "Voice conversation only: path to the senior-daemon binary. Leave empty if you do not use it.",
+          "scope": "machine"
         },
         "senior.modelPath": {
           "type": "string",
           "default": "",
-          "description": "Path to Cactus model weights directory. Passed to the daemon as CACTUS_MODEL_PATH. Required for LLM inference; without it the daemon runs in stub mode."
+          "description": "Voice conversation only: path to the Cactus model weights.",
+          "scope": "machine"
         },
         "senior.asrBinaryPath": {
           "type": "string",
           "default": "",
-          "description": "Path to the cactus ASR binary used for voice transcription. Build it with: cactus build. Required for the voice loop (⌘⇧V)."
+          "description": "Path to the cactus ASR binary used for voice transcription. Build it with: cactus build. Required for the voice loop (⌘⇧V).",
+          "scope": "machine"
         },
         "senior.sttModelPath": {
           "type": "string",
           "default": "",
-          "description": "Path to the STT model weights directory (e.g. moonshine-base). Required for the voice loop (⌘⇧V)."
-        },
-        "senior.autoGreet": {
-          "type": "boolean",
-          "default": true,
-          "description": "Speak a contextual greeting when the extension activates. Can be overridden at runtime with the Senior: Toggle Mute command."
+          "description": "Path to the STT model weights directory (e.g. moonshine-base). Required for the voice loop (⌘⇧V).",
+          "scope": "machine"
         }
       }
     }
   },
   "scripts": {
-    "compile": "mkdir -p out/ui && tsc -p ./ && cp src/ui/panel.html out/ui/panel.html",
-    "watch": "mkdir -p out/ui && cp src/ui/panel.html out/ui/panel.html && tsc -watch -p ./",
-    "package": "vsce package --allow-missing-repository",
+    "package": "npm run build && vsce package --no-dependencies",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "test:integration": "vitest run --config vitest.integration.config.ts"
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "build": "node build.mjs",
+    "vscode:prepublish": "npm run build",
+    "test:editor": "npm run build && node editor-test/run.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
     "@types/vscode": "^1.85.0",
     "@vitest/coverage-v8": "^4.0.18",
+    "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^2.22.0",
+    "esbuild": "^0.28.2",
     "typescript": "^5.3.0",
     "vitest": "^4.0.18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ifere/senior.git"
+  },
+  "license": "MIT",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": false
   }
 }

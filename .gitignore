@@ -20,3 +20,8 @@ CLAUDE.md
 firebase-debug.log
 app
 main.cpp
+
+# Editor used by the extension test
+extension/.vscode-test/
+
+engine/node_modules/

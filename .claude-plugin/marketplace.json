@@ -1,0 +1,14 @@
+{
+  "name": "senior",
+  "description": "Senior: see what a change breaks, in files you never opened.",
+  "owner": {
+    "name": "ifere"
+  },
+  "plugins": [
+    {
+      "name": "senior",
+      "source": "./plugin",
+      "description": "Tells Claude what an edit just broke, in files it never opened."
+    }
+  ]
+}

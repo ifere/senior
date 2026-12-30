@@ -1,121 +1,77 @@
 import * as vscode from 'vscode';
-import * as cp from 'child_process';
-import { DaemonClient } from './daemon/client';
-import { DaemonManager } from './daemon/manager';
-import { ImpactPanel } from './ui/panel';
-import { VoiceController } from './voice/controller';
+import type { Finding } from '../../engine/src/lib';
+import type { ImpactController } from './impact/controller';
+import type { CallerLens } from './impact/lens';
+import type { ImpactPanel } from './ui/panel';
+import { speak } from './voice/setup';
 
-export function parseFilesFromDiff(diff: string): string[] {
-    return diff
-        .split('\n')
-        .filter(line => line.startsWith('diff --git '))
-        .map(line => {
-            const m = line.match(/diff --git a\/.+ b\/(.+)/);
-            return m ? m[1] : '';
-        })
-        .filter(Boolean);
+interface Parts {
+    current(): ImpactController | undefined;
+    panel: ImpactPanel;
+    lens: CallerLens;
+    setting<T>(key: string, fallback: T): T;
+    log(m: string): void;
 }
 
-function hasParentCommit(cwd: string): Promise<boolean> {
-    return new Promise(resolve => {
-        cp.exec('git rev-parse HEAD~1', { cwd }, err => resolve(!err));
+const CONSENT = 'senior.aiConsent';
+const REVIEW_DELAY = 20_000;
+
+/** What "Fix with Claude" asks for. */
+export function fixPrompt(findings: Finding[]): string {
+    const lines = findings.slice(0, 40).map(f => `- ${f.file}:${f.line} ${f.message}${f.cause ? ` (caused by the change to ${f.cause.symbol} in ${f.cause.file}:${f.cause.line})` : ''}`);
+    const more = findings.length > 40 ? `\n- and ${findings.length - 40} more; the type checker will list them` : '';
+    return `My uncommitted changes broke these places. Update them to match the change I made. Do not undo my change. If a fix needs a decision from me, ask.\n\n${lines.join('\n')}${more}`;
+}
+
+export function registerCommands(context: vscode.ExtensionContext, p: Parts): void {
+    let soon: NodeJS.Timeout | undefined;
+
+    async function allowed(): Promise<boolean> {
+        if (context.globalState.get<boolean>(CONSENT)) return true;
+        const yes = 'Send and review';
+        const answer = await vscode.window.showInformationMessage('Review with AI?', {
+            modal: true, detail: 'This sends your uncommitted changes, and the code that uses them, to Claude through your Claude Code login. Claude can also read other files in this repo while it reviews. The normal checks never send anything.',
+        }, yes);
+        if (answer !== yes) return false;
+        await context.globalState.update(CONSENT, true);
+        return true;
+    }
+
+    async function review(quiet: boolean): Promise<void> {
+        const c = p.current();
+        if (!c) { if (!quiet) void vscode.window.showInformationMessage('Senior: open a git repo first.'); return; }
+        if (quiet ? !context.globalState.get<boolean>(CONSENT) : !await allowed()) return;
+        try {
+            const { found, left } = await c.reviewNow(p.setting('reviewModel', 'sonnet'), p.setting('claudePath', ''));
+            if (left.length) p.log(`not reviewed: ${left.join(', ')}`);
+            const skipped = left.length ? ` ${left.length} file${left.length === 1 ? ' was' : 's were'} not included; see the Senior output.` : '';
+            if (found) p.panel.show(c.view);
+            else if (!quiet) void vscode.window.showInformationMessage(`Senior: the review found no problems.${skipped}`);
+        } catch (e) {
+            if ((e as Error).name === 'AbortError') return;
+            p.log((e as Error).message);
+            if (!quiet) void vscode.window.showErrorMessage(`Senior: ${(e as Error).message}`);
+        }
+    }
+
+    const on = (id: string, run: (...args: any[]) => unknown) => context.subscriptions.push(vscode.commands.registerCommand(id, run));
+    on('senior.check', async () => { await p.current()?.checkNow(); p.panel.show(p.current()?.view); });
+    on('senior.showPanel', () => p.panel.show(p.current()?.view));
+    on('senior.review', () => review(false));
+    on('senior.reviewSoon', () => { clearTimeout(soon); soon = setTimeout(() => void review(true), REVIEW_DELAY); });
+    on('senior.ignore', (id: string) => p.current()?.ignore(id));
+    on('senior.showCallers', (file: string, name: string, line: number) => p.lens.show(file, name, line));
+    on('senior.fix', () => {
+        const c = p.current();
+        const found = c?.view.check?.findings ?? [];
+        if (!c || !found.length) { void vscode.window.showInformationMessage('Senior: nothing is broken.'); return; }
+        // Passed as one argument, so nothing in a message can be run as a command.
+        vscode.window.createTerminal({ name: 'Senior: fix', cwd: c.root, shellPath: p.setting('claudePath', '') || 'claude', shellArgs: [fixPrompt(found)] }).show();
     });
-}
-
-function getGitDiff(workspaceRoot: string): Promise<string> {
-    return new Promise((resolve, reject) => {
-        cp.exec(
-            'git diff HEAD --unified=5',
-            { cwd: workspaceRoot, maxBuffer: 2 * 1024 * 1024 },
-            async (err, stdout, stderr) => {
-                if (err && !stdout) {
-                    reject(new Error(`git diff failed: ${stderr}`));
-                    return;
-                }
-                if (!stdout.trim()) {
-                    // Nothing unstaged — try last commit diff if one exists
-                    const hasParent = await hasParentCommit(workspaceRoot);
-                    if (!hasParent) {
-                        resolve('');
-                        return;
-                    }
-                    cp.exec(
-                        'git diff HEAD~1 HEAD --unified=5',
-                        { cwd: workspaceRoot, maxBuffer: 2 * 1024 * 1024 },
-                        (_err2, stdout2) => resolve(stdout2 || '')
-                    );
-                } else {
-                    resolve(stdout);
-                }
-            }
-        );
+    on('senior.speakAnalysis', () => {
+        const v = p.current()?.view;
+        const n = v?.check?.findings.length;
+        speak(!v?.check ? 'Nothing has been checked yet.' : n ? `${n} ${n === 1 ? 'place is' : 'places are'} broken.` : v.check.status === 'unchecked' ? 'Nothing found broken, but not everything was checked.' : 'Nothing is broken.');
     });
-}
-
-export function registerCommands(
-    context: vscode.ExtensionContext,
-    manager: DaemonManager,
-    panel: ImpactPanel,
-    voice: VoiceController,
-) {
-    let isAnalyzing = false;
-
-    context.subscriptions.push(
-        vscode.commands.registerCommand('senior.explainLastChange', async (trigger: 'manual' | 'auto' = 'manual') => {
-            if (isAnalyzing) return;
-            const workspaceFolders = vscode.workspace.workspaceFolders;
-            if (!workspaceFolders) {
-                vscode.window.showErrorMessage('senior: No workspace open.');
-                return;
-            }
-            if (!manager.isRunning()) {
-                const started = await manager.start();
-                if (!started) return;
-            }
-            isAnalyzing = true;
-            const root = workspaceFolders[0].uri.fsPath;
-            if (trigger === 'manual') {
-                panel.show();
-            }
-            voice.setAnalyzing(true);
-            panel.setLoading(true);
-            try {
-                const diff = await getGitDiff(root);
-                if (!diff.trim()) {
-                    panel.setError('No changes detected in this repo.');
-                    return;
-                }
-                const files_touched = parseFilesFromDiff(diff);
-                const client = new DaemonClient(manager.getSocketPath());
-                const response = await client.send('analyze_diff', {
-                    diff,
-                    files_touched,
-                    active_file: vscode.window.activeTextEditor?.document.fileName ?? '',
-                    trigger,
-                });
-                if (response.type === 'analysis_result') {
-                    panel.setResult(response.payload as any);
-                    if (trigger === 'auto' && !panel.isOpen()) {
-                        panel.show();
-                    }
-                    voice.setLastAnalysis(response.payload as any);
-                } else if (response.type === 'error') {
-                    panel.setError((response.payload as any).message);
-                }
-            } catch (err: any) {
-                panel.setError(err.message);
-            } finally {
-                isAnalyzing = false;
-                panel.setLoading(false);
-                voice.setAnalyzing(false);
-            }
-        }),
-
-        vscode.commands.registerCommand('senior.showPanel', () => {
-            panel.show();
-        }),
-        vscode.commands.registerCommand('senior.voiceToggle', () => voice.toggle()),
-        vscode.commands.registerCommand('senior.speakAnalysis', () => voice.speakAnalysis()),
-        vscode.commands.registerCommand('senior.toggleMute', () => voice.toggleMute()),
-    );
+    context.subscriptions.push({ dispose: () => clearTimeout(soon) });
 }

@@ -1,61 +1,28 @@
+import * as crypto from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import * as vscode from 'vscode';
-import * as fs from 'fs';
-import * as path from 'path';
-import * as crypto from 'crypto';
+import type { View } from '../impact/controller';
 
-export class ImpactPanel {
-    private panel: vscode.WebviewPanel | null = null;
-    private readonly context: vscode.ExtensionContext;
+export type PanelMessage = { type: 'ready' | 'fix' | 'review' } | { type: 'ignore'; id: string } | { type: 'open'; file: string; line: number };
 
-    constructor(context: vscode.ExtensionContext) {
-        this.context = context;
-    }
+/** The detail view. It opens when asked for, and never by itself. */
+export class ImpactPanel implements vscode.Disposable {
+    private panel: vscode.WebviewPanel | undefined;
+    constructor(private readonly extensionPath: string, private readonly onMessage: (m: PanelMessage) => void) {}
 
-    isOpen(): boolean {
-        return this.panel !== null;
-    }
-
-    show(): void {
-        if (this.panel) {
-            this.panel.reveal(vscode.ViewColumn.Beside, true); // preserveFocus: don't steal editor focus
-            return;
+    show(view: View | undefined): void {
+        if (this.panel) this.panel.reveal(vscode.ViewColumn.Beside, true);
+        else {
+            this.panel = vscode.window.createWebviewPanel('seniorPanel', 'Senior', { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true }, { enableScripts: true, localResourceRoots: [], retainContextWhenHidden: true });
+            this.panel.webview.onDidReceiveMessage((m: PanelMessage) => this.onMessage(m));
+            this.panel.onDidDispose(() => { this.panel = undefined; });
+            const html = fs.readFileSync(path.join(this.extensionPath, 'out', 'panel.html'), 'utf8');
+            this.panel.webview.html = html.replaceAll('NONCE', crypto.randomBytes(16).toString('hex'));
         }
-        this.panel = vscode.window.createWebviewPanel(
-            'seniorPanel',
-            'Senior',
-            vscode.ViewColumn.Beside,
-            { enableScripts: true, retainContextWhenHidden: true }
-        );
-        this.panel.webview.html = this.getHtml();
-        this.panel.webview.onDidReceiveMessage((msg) => {
-            if (msg.type === 'openFile') {
-                const folders = vscode.workspace.workspaceFolders;
-                if (!folders) return;
-                const filePath = path.isAbsolute(msg.path)
-                    ? msg.path
-                    : path.join(folders[0].uri.fsPath, msg.path);
-                const uri = vscode.Uri.file(filePath);
-                vscode.window.showTextDocument(uri, { preview: false });
-            }
-        });
-        this.panel.onDidDispose(() => { this.panel = null; });
+        if (view) this.update(view);
     }
 
-    setLoading(loading: boolean): void {
-        this.panel?.webview.postMessage({ type: loading ? 'loading' : 'idle' });
-    }
-
-    setResult(result: unknown): void {
-        this.panel?.webview.postMessage({ type: 'result', result });
-    }
-
-    setError(message: string): void {
-        this.panel?.webview.postMessage({ type: 'error', message });
-    }
-
-    private getHtml(): string {
-        const htmlPath = path.join(this.context.extensionPath, 'out', 'ui', 'panel.html');
-        const nonce = crypto.randomBytes(16).toString('hex');
-        return fs.readFileSync(htmlPath, 'utf8').replace(/NONCE/g, nonce);
-    }
+    update(view: View): void { void this.panel?.webview.postMessage(view); }
+    dispose(): void { this.panel?.dispose(); }
 }

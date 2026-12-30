@@ -2,128 +2,66 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-NONCE';"/>
-<title>Senior Impact Panel</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-NONCE';">
+<title>Senior</title>
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    font-family: var(--vscode-font-family);
-    font-size: var(--vscode-font-size);
-    color: var(--vscode-foreground);
-    background: var(--vscode-editor-background);
-    padding: 16px;
-    line-height: 1.5;
-  }
-  h2 { font-size: 1em; font-weight: 600; margin-bottom: 8px; opacity: 0.6; text-transform: uppercase; letter-spacing: 0.05em; }
-  .section { margin-bottom: 20px; }
-  .risk-badge {
-    display: inline-block;
-    padding: 2px 10px;
-    border-radius: 4px;
-    font-weight: 600;
-    font-size: 0.85em;
-    margin-bottom: 8px;
-  }
-  .risk-low { background: #1a3a1a; color: #4ec94e; }
-  .risk-med { background: #3a2a00; color: #e6a800; }
-  .risk-high { background: #3a1010; color: #e64040; }
-  ul { list-style: none; padding: 0; }
-  li { padding: 4px 0; border-bottom: 1px solid var(--vscode-widget-border); }
-  li:last-child { border-bottom: none; }
-  .file-link {
-    color: var(--vscode-textLink-foreground);
-    cursor: pointer;
-    text-decoration: none;
-    font-size: 0.9em;
-  }
-  .file-link:hover { text-decoration: underline; }
-  .why { color: var(--vscode-descriptionForeground); font-size: 0.8em; margin-left: 8px; }
-  .action-btn {
-    display: block;
-    width: 100%;
-    padding: 6px 12px;
-    margin: 4px 0;
-    background: var(--vscode-button-background);
-    color: var(--vscode-button-foreground);
-    border: none;
-    border-radius: 4px;
-    cursor: pointer;
-    text-align: left;
-    font-size: 0.9em;
-  }
-  .action-btn:hover { background: var(--vscode-button-hoverBackground); }
-  .action-explanation { font-size: 0.8em; color: var(--vscode-descriptionForeground); margin: 2px 0 6px 4px; }
-  .loading { opacity: 0.5; font-style: italic; }
-  .error { color: var(--vscode-errorForeground); }
-  .bullet { padding: 3px 0; }
-  .bullet::before { content: "→ "; opacity: 0.5; }
+  body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); padding: 16px; line-height: 1.5; }
+  h1 { font-size: 1.3em; font-weight: 600; margin: 0 0 4px; }
+  h2 { font-size: 1em; font-weight: 600; margin: 24px 0 6px; }
+  p { margin: 4px 0; }
+  .quiet { color: var(--vscode-descriptionForeground); }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { padding: 6px 0; border-bottom: 1px solid var(--vscode-widget-border, transparent); }
+  button { font: inherit; border: 0; cursor: pointer; }
+  button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+  .place { background: none; color: var(--vscode-textLink-foreground); padding: 0; text-align: left; overflow-wrap: anywhere; }
+  .place:hover { text-decoration: underline; }
+  .main { background: var(--vscode-button-background); color: var(--vscode-button-foreground); padding: 5px 12px; border-radius: 2px; margin: 12px 8px 0 0; }
+  .main:hover { background: var(--vscode-button-hoverBackground); }
+  .small { background: none; color: var(--vscode-descriptionForeground); padding: 0; margin-left: 8px; text-decoration: underline; }
+  code { font-family: var(--vscode-editor-font-family); overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
-<div id="app">
-  <div class="loading">Waiting for changes...</div>
-</div>
+<main id="app" aria-live="polite"><p class="quiet">Waiting for the first check.</p></main>
 <script nonce="NONCE">
-  const vscode = acquireVsCodeApi();
+  const api = acquireVsCodeApi();
+  // Everything is added as text, never as HTML: file names and messages come from the code being checked.
+  const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter(k => k !== undefined)); return n; };
+  const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  const place = (file, line) => el('button', { className: 'place', textContent: `${file}:${line}`, onclick: () => api.postMessage({ type: 'open', file, line }) });
+  const ignore = id => el('button', { className: 'small', textContent: 'Ignore', onclick: () => api.postMessage({ type: 'ignore', id }) });
+  const act = (label, type) => el('button', { className: 'main', textContent: label, onclick: () => api.postMessage({ type }) });
+  const finding = f => el('li', {}, place(f.file, f.line), ignore(f.id), el('p', { textContent: f.message }));
 
-  window.addEventListener('message', event => {
-    const msg = event.data;
-    const app = document.getElementById('app');
-
-    if (msg.type === 'loading') {
-      app.innerHTML = '<div class="loading">Analyzing changes...</div>';
-      return;
+  addEventListener('message', ({ data: v }) => {
+    const out = [];
+    const c = v.check;
+    const broken = c ? c.findings : [];
+    const title = v.error ? 'Not checked' : !c ? 'Checking' : broken.length ? `${n(broken.length, 'place')} broken`
+      : c.status === 'nothing-changed' ? 'No code changes' : c.status === 'unchecked' ? 'Partly checked' : 'Nothing broken';
+    out.push(el('h1', { textContent: title }));
+    if (v.error) out.push(el('p', { textContent: v.error }));
+    if (v.busy) out.push(el('p', { className: 'quiet', textContent: v.busy === 'reviewing' ? 'AI review running. This can take a few minutes.' : 'Checking…' }));
+    if (c && c.notReached) out.push(el('p', { className: 'quiet', textContent: `${n(c.notReached, 'file')} further away not checked yet.` }));
+    for (const note of c ? c.notes : []) out.push(el('p', { className: 'quiet', textContent: note }));
+    if (broken.length) out.push(el('ul', {}, ...broken.slice(0, 200).map(finding)), act('Fix with Claude', 'fix'));
+    if (v.ai.length) out.push(el('h2', { textContent: 'From the AI review' }), el('ul', {}, ...v.ai.map(finding)));
+    if (c && c.status !== 'nothing-changed') out.push(act('Review with AI', 'review'));
+    const used = (c ? c.changed : []).filter(s => s.callers.length);
+    if (used.length) {
+      out.push(el('h2', { textContent: 'What uses the code you changed' }));
+      for (const s of used.slice(0, 30)) {
+        const tests = s.callers.filter(u => u.test).length;
+        const d = el('details', {}, el('summary', {}, el('code', { textContent: s.name }), ` ${s.removed ? 'removed, ' : ''}${n(s.callers.length, 'use')}, ${tests ? `${tests} in tests` : 'no tests'}`));
+        if (s.before) d.append(el('p', {}, el('code', { textContent: `was ${s.before}` })), el('p', {}, el('code', { textContent: `now ${s.after}` })));
+        d.append(el('ul', {}, ...s.callers.slice(0, 100).map(u => el('li', {}, place(u.file, u.line), el('p', {}, el('code', { textContent: u.text }))))));
+        out.push(d);
+      }
     }
-    if (msg.type === 'error') {
-      app.innerHTML = '<div class="error">Error: ' + escHtml(msg.message) + '</div>';
-      return;
-    }
-    if (msg.type === 'result') {
-      const r = msg.result;
-      const riskClass = r.risk_level === 'high' ? 'risk-high' : r.risk_level === 'med' ? 'risk-med' : 'risk-low';
-
-      const summaryHtml = r.summary.map(s => '<div class="bullet">' + escHtml(s) + '</div>').join('');
-
-      const riskReasonsHtml = r.risk_reasons.length
-        ? '<ul>' + r.risk_reasons.map(rr => '<li>' + escHtml(rr) + '</li>').join('') + '</ul>'
-        : '';
-
-      const filesHtml = r.impacted_files.map(f =>
-        '<li><span class="file-link" data-path="' + escHtml(f.path) + '">' + escHtml(f.path) + '</span>' +
-        '<span class="why">' + f.why.map(w => escHtml(w)).join(', ') + '</span></li>'
-      ).join('');
-
-      const actionsHtml = r.suggested_actions.map(a =>
-        '<div><button class="action-btn">' + escHtml(a.label) + '</button>' +
-        '<div class="action-explanation">' + escHtml(a.explanation) + '</div></div>'
-      ).join('');
-
-      app.innerHTML =
-        '<div class="section"><h2>Summary</h2>' + summaryHtml + '</div>' +
-        '<div class="section"><h2>Risk</h2><span class="risk-badge ' + riskClass + '">' + r.risk_level.toUpperCase() + '</span>' + riskReasonsHtml + '</div>' +
-        (r.impacted_files.length ? '<div class="section"><h2>Impacted Files</h2><ul>' + filesHtml + '</ul></div>' : '') +
-        (r.suggested_actions.length ? '<div class="section"><h2>Suggested Actions</h2>' + actionsHtml + '</div>' : '');
-    }
+    document.getElementById('app').replaceChildren(...out);
   });
-
-  // Event delegation — safe against path XSS since path lives in data-* not in JS string
-  document.getElementById('app').addEventListener('click', function(e) {
-    const link = e.target.closest('.file-link');
-    if (link && link.dataset.path) openFile(link.dataset.path);
-  });
-
-  function openFile(path) {
-    vscode.postMessage({ type: 'openFile', path });
-  }
-
-  function escHtml(str) {
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
+  api.postMessage({ type: 'ready' });
 </script>
 </body>
 </html>

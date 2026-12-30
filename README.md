@@ -1,178 +1,111 @@
 # Senior
 
-> Save a file. Know exactly what you just broke — before you run the tests.
+> Save a file. See what you just broke, in files you never opened.
 
-Senior is a Cursor/VS Code extension that analyses your git diff on every save and surfaces a blast-radius report beside your editor: what changed, what it affects, how risky it is, and what to look at next. Everything runs locally via a Rust daemon backed by [Cactus](https://cactuscompute.com) on-device LLM inference. No data leaves your machine.
+Change a function, and Senior finds every place that uses it and tells you which ones no longer work. It runs in Claude Code and in VS Code or Cursor, and both share one checker.
 
----
+```
+$ senior check
+2 places broken:
+- src/invoice.ts:2 Argument of type 'number' is not assignable to parameter of type '{ taxRate: number; }'. (from total in src/price.ts:3)
+- src/checkout.ts:2 Argument of type 'number' is not assignable to parameter of type '{ taxRate: number; }'. (from total in src/price.ts:3)
+total (src/price.ts:3) changed shape: 2 uses in 2 files, no tests
+```
+
+It compares your working copy with the last commit, so problems that were already there are not reported.
+
+## Install
+
+You need Git and Node 20 or later.
+
+**Claude Code**
+
+```
+/plugin install senior --marketplace ifere/senior
+```
+
+From a copy on your computer:
+
+```bash
+claude plugin marketplace add /path/to/senior
+claude plugin install senior@senior
+```
+
+Claude is then told about breaks after each edit, and cannot finish a turn without dealing with them or telling you. It also gets two skills: `/senior:impact` (who uses this, is it safe to change) and `/senior:review` (look for real bugs in a change).
+
+**VS Code or Cursor**
+
+```bash
+cd engine && npm ci && npm run build
+cd ../extension && npm ci && npm run package
+code --install-extension senior-1.0.0.vsix      # or: cursor --install-extension ...
+```
+
+You get squiggles on the edit and on each place it broke, use counts above functions, a status bar light, and one pop-up when a change breaks another file.
+
+**Command line**
+
+`plugin/bin/senior` works by itself. Run it with no arguments for help. `senior install-hook` makes the current repo check before each push.
+
+## What it can and cannot tell you
+
+| Language | Callers | What counts as broken |
+|---|---|---|
+| TypeScript | Exact, from the compiler | Any new type error |
+| JavaScript | Exact where imports are | Missing exports, names and modules |
+| Python | Matched by name | Imports of something that no longer exists |
+| Go, Rust | Matched by name | Nothing: callers are listed only |
+
+- If something could not be checked, it says so. It never shows that as a pass.
+- Each `tsconfig.json` is checked by itself. A break that crosses from one package to another through a published build is not seen.
+- A change that keeps the types but alters behaviour is not "broken". Senior lists who uses it. The AI review is for those.
+
+## AI review
+
+`senior review`, or "Review With AI" in the editor. One pass looks for bugs using the change and the code that calls it. A second pass tries to disprove each one, and only the survivors are shown. It uses your Claude Code login.
+
+## Privacy
+
+Checks run on your computer and send nothing. Two features use the network, and only when you ask:
+
+- **AI review** sends your change and the code that uses it to Claude, which can also read other files in the repo. Files that look like secrets (`.env`, keys, credentials) are left out of what Senior sends.
+- **`senior similar --download`** fetches a 64 MB model once. After that, searches run locally.
+
+The background process listens on a socket only your user can open, and exits after 15 idle minutes. It holds your code in memory: about 0.5 GB for a 1,000-file repo. At most four run at once; the least recently used one closes first.
 
 ## How it works
 
 ```
-Cursor / VS Code (TypeScript)
-        │  NDJSON over Unix socket
-        ▼
-  senior-daemon (Rust + Tokio)
-        ├── git diff parser
-        ├── Cactus LLM  (C FFI → local model)
-        └── SQLite audit log
+Claude Code hooks ─┐
+command line ──────┼─► one background process per repo ─► TypeScript compiler, held in memory
+VS Code / Cursor ──┘
 ```
 
-When you save a file, the extension diffs the repo, ships the diff to the daemon over a Unix socket, and the daemon runs LLM inference to produce a structured JSON report. The Impact Panel renders the result in a webview beside your editor. The daemon stays alive between saves so inference is always warm.
+1. Compare the generated type declarations of each changed file, before and after. If they match, nothing outside can have been broken.
+2. If they differ, check just the statements that mention what changed. This gives the quick answer.
+3. Then check every file downstream in full, to catch breaks that spread through inferred types.
 
-You can also trigger an analysis at any time via the command palette.
-
----
-
-## Stack
-
-| Layer | Technology |
+| Folder | What it is |
 |---|---|
-| Editor extension | TypeScript, VS Code API |
-| Daemon | Rust, Tokio (async runtime) |
-| LLM inference | [Cactus SDK](https://cactuscompute.com) via C FFI |
-| Audit log | SQLite via rusqlite (bundled) |
-| IPC | NDJSON over Unix domain socket |
-
----
-
-## Prerequisites
-
-- **Rust** ≥ 1.82 with Cargo
-- **Node.js** ≥ 18 with npm
-- **Cactus SDK** — built locally with a model downloaded. See [cactuscompute.com](https://cactuscompute.com) for installation. Once set up you will have a `libcactus.dylib` (macOS) or `libcactus.so` (Linux) and a model weights directory.
-
-**For voice features (⌘⇧V):**
-- **SoX** — `brew install sox` (macOS). Handles mic recording with silence detection.
-- **Cactus ASR binary** — `cactus build` inside the Cactus SDK directory. Produces an `asr` binary for file-mode transcription.
-- **moonshine-base model** — download via the Cactus CLI. Fast on-device STT, ~100 ms latency on Apple Silicon.
-
----
-
-## Getting started
-
-### 1. Build the daemon
-
-```bash
-cd daemon
-CACTUS_LIB_DIR=/path/to/cactus/build cargo build --release
-```
-
-`CACTUS_LIB_DIR` points to the directory containing `libcactus.dylib`. If you omit it, the build will warn and fall back to the default dev path — fine for local development, not suitable for distribution.
-
-### 2. Package the extension
-
-```bash
-cd extension
-npm install
-npm run package   # produces senior-0.0.1.vsix
-```
-
-### 3. Install in Cursor / VS Code
-
-Open the Extensions panel → `···` menu → **Install from VSIX** → select `senior-0.0.1.vsix`.
-
-### 4. Configure
-
-Open settings (`Cmd+,`) and search **Senior**:
-
-| Setting | Description |
-|---|---|
-| `senior.daemonPath` | Path to the `senior-daemon` binary. Defaults to `daemon/target/release/senior-daemon` relative to the workspace root. |
-| `senior.modelPath` | Path to the Cactus model weights directory. Passed to the daemon as `CACTUS_MODEL_PATH`. Required for real LLM inference; omitting it runs the daemon in stub mode. |
-| `senior.asrBinaryPath` | Path to the cactus ASR binary for voice transcription. Build it with `cactus build`. Required for the voice loop (⌘⇧V). |
-| `senior.sttModelPath` | Path to the STT model weights directory (e.g. `moonshine-base`). Required for the voice loop. |
-
-### 5. Use it
-
-The extension starts the daemon automatically when it activates. Every file save triggers an analysis (1.5 s debounce). The Impact Panel opens beside your editor and shows:
-
-- **Summary** — bullet-point description of what changed
-- **Risk level** — `low`, `med`, or `high`, with reasons
-- **Impacted files** — click any file to jump to it
-- **Suggested actions** — what to check or test next
-
-To trigger manually: `Cmd+Shift+P` → **Senior: Explain Last Change**.
-
----
+| `engine/` | The checker, command line, hooks and AI review |
+| `plugin/` | The Claude Code plugin. `dist/` is built from `engine/` and committed, because plugins install without a build step |
+| `extension/` | The VS Code and Cursor extension |
+| `daemon/` | Optional. The older Rust process behind the spoken conversation (⌘⇧V) |
 
 ## Development
 
 ```bash
-# All Makefile targets that touch the daemon require CACTUS_LIB_DIR.
-# Set it in your shell or pass inline:
-export CACTUS_LIB_DIR=/path/to/cactus/build
-
-# Run unit tests (fast, no daemon needed)
-make test
-
-# Run integration tests (spawns the real daemon, tests real socket I/O)
-make test-integration
-
-# Run everything
-make test-all
-
-# Watch TypeScript (recompiles on save)
-cd extension && npm run watch
-
-# Build both from the repo root
-make all
+make            # build everything
+make test       # engine and extension tests
+make test-editor                         # run the extension in a real VS Code
+make eval REPO=/path/to/a/disposable/copy   # break a repo at random and compare with a full compile
 ```
 
-The daemon and extension can be developed independently. The daemon exposes a simple NDJSON protocol over `/tmp/senior.sock` — you can send requests manually with `nc -U /tmp/senior.sock` for quick iteration.
+Run `make` and commit `plugin/dist` whenever you change `engine/src`.
 
-### Project structure
+### Voice conversation
 
-```
-senior/
-├── daemon/               # Rust daemon
-│   ├── src/
-│   │   ├── main.rs       # Tokio Unix socket server
-│   │   ├── protocol.rs   # Request / response types
-│   │   ├── analyzer/     # Diff parser + LLM impact analysis
-│   │   ├── llm/          # Cactus FFI wrapper
-│   │   └── store/        # SQLite audit log
-│   └── build.rs          # Links libcactus
-└── extension/            # VS Code extension
-    └── src/
-        ├── extension.ts  # Activation, save hook, status bar
-        ├── commands.ts   # Command handlers
-        ├── daemon/       # Process manager + socket client
-        └── ui/           # Webview panel
-```
-
----
-
-## Contributing
-
-Contributions are welcome. A few things to know before you start:
-
-- **Open an issue first** for anything beyond a small bug fix, so we can agree on the approach before you spend time on it.
-- **Tests for the daemon** live in each module under `#[cfg(test)]`. Keep coverage up.
-- **The extension is intentionally thin** — business logic belongs in the daemon where it can be tested without a VS Code host.
-- Run `cargo test` and `npm run compile` before pushing. Both should be clean.
-
----
-
-## Roadmap
-
-**v0 — done**
-- Save → diff → LLM → Impact Panel
-- Local-first via Cactus
-- SQLite audit log
-
-**v0.5 — voice (done)**
-- Press ⌘⇧V — Senior greets you based on your current changes
-- Talk; silence detection via SoX ends each turn automatically
-- Cactus moonshine-base ASR → transcription → LLM → spoken response via `say`
-- Press ⌘⇧S to hear the last analysis read aloud without entering the voice loop
-
-**v1 — action loop**
-- Proposed patch confirmation flow (Senior suggests a fix, you approve)
-- Evidence citations — which lines triggered each risk flag
-- Full audit log panel with replay
-
----
+This part needs the [Cactus SDK](https://cactuscompute.com), its models and SoX. Build it with `CACTUS_LIB_DIR=/path/to/cactus/build make daemon`, then set `senior.daemonPath`, `senior.modelPath`, `senior.asrBinaryPath` and `senior.sttModelPath`. For spoken alerts alone, turn on `senior.voice`, which needs none of this.
 
 ## License
 

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Finds this script's own folder, following a symlink if there is one.
+self="$0"
+[ -L "$self" ] && self="$(readlink "$self")"
+exec node "$(cd "$(dirname "$self")/.." && pwd)/dist/senior.mjs" "$@"
